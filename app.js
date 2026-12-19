@@ -166,6 +166,7 @@ const DEFAULT_SETTINGS = {
 
 const state = {
   mode: 'local',
+  disconnected: false,
   config: { models: MODELS, authRequired: false, apiKeyReady: false },
   store: null,
   token: LS.get('token', ''),
@@ -200,43 +201,149 @@ async function boot() {
   applyTheme();
   applySkin();
   applyFontSize();
+  const ver = $('#mgVer');
+  if (ver) ver.textContent = `v${APP_VERSION}`;
   await detectMode();
   bindUI();
+  setScreen('modes');
   updateAccountUI();
   syncModelLabels();
   syncSearchButton();
 
   // 访问密码已经去掉，打开就是主界面
   await enterApp();
+  if (state.disconnected) {
+    setServerBar(true);
+    scheduleReconnect();
+  }
   setTimeout(() => checkForUpdate(false), 1200);
 }
 
+/* 页面的来源决定「没有服务」算不算正常：
+   APK 里的 WebView（appassets 协议）和纯静态托管的网页，本来就该走浏览器本地库；
+   跑在本机 Node 服务上（localhost）的电脑端，没有服务就是故障，不能偷偷降级。 */
+function onNodeServer() {
+  const host = location.hostname;
+  return (
+    location.protocol.startsWith('http') &&
+    (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]')
+  );
+}
+
+async function tryConnect() {
+  // 服务刚起来时可能慢一点，给几次机会，别一次没连上就判死
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch('/api/health', { cache: 'no-store', signal: controller.signal });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error('no server');
+      const data = await res.json();
+      if (!data || data.name !== 'ForgeVision') throw new Error('not forgevision');
+      state.mode = 'server';
+      state.disconnected = false;
+      state.config = data;
+      state.store = createServerStore(() => state.token);
+      return true;
+    } catch {
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  }
+  return false;
+}
+
+function enterLocalMode() {
+  state.mode = 'local';
+  state.disconnected = false;
+  state.config = { models: MODELS, authRequired: false, apiKeyReady: false };
+  state.store = createLocalStore();
+}
+
 async function detectMode() {
+  if (await tryConnect()) return;
+  if (!onNodeServer()) {
+    enterLocalMode();
+    return;
+  }
+  // 电脑端：服务没起来就明说「未连接」，绝不把会话写进浏览器本地库
+  state.mode = 'server';
+  state.disconnected = true;
+  state.config = { models: MODELS, authRequired: false, apiKeyReady: false };
+  state.store = createServerStore(() => state.token);
+}
+
+/* 顶部「本地服务未连接」提示条 + 自动重连 */
+let reconnectTimer = null;
+
+function setServerBar(show) {
+  const bar = $('#serverBar');
+  if (!bar) return;
+  bar.hidden = !show;
+  const input = $('#input');
+  if (input) {
+    input.placeholder = show ? '本地服务未连接 · 先双击 A.FVision.bat 再刷新' : '给 A.FVision 发送消息…';
+  }
+}
+
+function scheduleReconnect() {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(async () => {
+    if (!state.disconnected) return;
+    if (await tryConnect()) {
+      setServerBar(false);
+      updateModeLabels();
+      await refreshList();
+      await mergeLocalIntoServer();
+      const target = LS.get('lastConv', '') || state.convs[0]?.id || '';
+      const blank = !state.current || !(state.current.messages || []).length;
+      if (blank && target && state.convs.some((conv) => conv.id === target)) {
+        await openConversation(target);
+      }
+      toast('已连上本地服务，记录回来了');
+      return;
+    }
+    scheduleReconnect();
+  }, 4000);
+}
+
+/* 浏览器本地库（IndexedDB）里如果还有对话，自动并进服务端，不需要手动导入 */
+async function mergeLocalIntoServer() {
+  if (state.mode !== 'server' || state.disconnected) return;
+  let local = null;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
-    const res = await fetch('/api/health', { cache: 'no-store', signal: controller.signal });
-    clearTimeout(timer);
-    if (!res.ok) throw new Error('no server');
-    const data = await res.json();
-    if (!data || data.name !== 'ForgeVision') throw new Error('not forgevision');
-    state.mode = 'server';
-    state.config = data;
-    state.store = createServerStore(() => state.token);
+    local = createLocalStore();
+    const rows = await local.list();
+    if (!rows.length) return;
+    const known = new Map((state.convs || []).map((conv) => [conv.id, conv]));
+    const payload = { conversations: [] };
+    for (const row of rows) {
+      const existing = known.get(row.id);
+      // 服务端那份更新就跳过，免得拿旧数据盖掉新的
+      if (existing && (existing.updatedAt || 0) >= (row.updatedAt || 0)) continue;
+      const full = await local.get(row.id).catch(() => null);
+      if (full && Array.isArray(full.messages)) payload.conversations.push(full);
+    }
+    if (!payload.conversations.length) return;
+    await state.store.importAll(payload);
+    await refreshList();
   } catch {
-    state.mode = 'local';
-    state.config = { models: MODELS, authRequired: false, apiKeyReady: false };
-    state.store = createLocalStore();
+    /* 本地库读不了就算了，不能影响正常使用 */
   }
 }
 
 async function enterApp() {
   updateModeLabels();
   await refreshList();
+  await mergeLocalIntoServer();
   const params = new URLSearchParams(location.search);
-  const target = params.get('c');
-  if (target) await openConversation(target);
-  else newChat(false);
+  // 接着上次的对话；没有记录就打开最近的一段，而不是空新对话
+  const target = params.get('c') || LS.get('lastConv', '') || state.convs[0]?.id || '';
+  if (target && state.convs.some((conv) => conv.id === target)) {
+    await openConversation(target); // 关的时候什么样打开就什么样
+  } else {
+    newChat(false);
+  }
   $('#lock').hidden = true;
 }
 
@@ -355,7 +462,10 @@ function renderSessionHead() {
 function renderList() {
   const list = $('#sessionList');
   const rows = state.convs;
-  $('#sessionEmpty').hidden = rows.length > 0;
+  const empty = $('#sessionEmpty');
+  empty.hidden = rows.length > 0;
+  // 没连上服务时别写「还没有对话」——那会让人以为记录丢了
+  empty.textContent = state.disconnected ? '本地服务未连接，看不到记录' : '还没有对话';
   list.hidden = rows.length === 0;
   renderSessionHead();
 
@@ -384,6 +494,12 @@ function renderList() {
 }
 
 async function refreshList() {
+  // 服务没连上：列表本来就取不到，别拿「空列表」冒充「没有记录」
+  if (state.disconnected) {
+    state.convs = [];
+    applyFilter();
+    return;
+  }
   try {
     state.convs = await state.store.list();
   } catch (err) {
@@ -505,6 +621,7 @@ async function openConversation(id) {
   }
   state.cache.set(id, conv);
   state.current = conv;
+  LS.set('lastConv', id);
   $('#chatTitle').textContent = conv.title || '未命名对话';
   renderMessages();
   if (!Array.isArray(conv.messages) || !conv.messages.length) showLostNotice();
@@ -756,7 +873,7 @@ function showHero(on) {
   const hero = $('#hero');
   hero.classList.toggle('is-on', on);
   if (on) {
-    if (!state.typewriter) state.typewriter = new HeadlineTypewriter($('#heroText'));
+    if (!state.typewriter) state.typewriter = new HeroTypewriter($('#heroText'));
     state.typewriter.start();
   } else {
     state.typewriter?.stop(true);
@@ -785,13 +902,19 @@ function messageContent(message) {
   return blocks.length ? blocks : text;
 }
 
+/* 让模型自己把层次写出来：粗体、小标题、列表，一眼能抓住重点 */
+const FORMAT_HINT =
+  '回答用 Markdown 组织，让层次一眼看得出来：先用一句话给结论；关键名词、结论、数字用 **粗体**；' +
+  '分点时用列点；内容超过三段就加 ## 或 ### 小标题分组。不要写成一大段没有重点的流水账。';
+
 function buildPayload(messages) {
-  return messages
+  const body = messages
     .map((message) => ({ role: message.role, content: messageContent(message) }))
     .filter((message) => {
       if (typeof message.content === 'string') return message.content.trim().length > 0;
       return Array.isArray(message.content) && message.content.length > 0;
     });
+  return [{ role: 'system', content: FORMAT_HINT }, ...body];
 }
 
 /* 我们的中立格式 → 各家协议 */
@@ -825,6 +948,14 @@ async function sendMessage() {
   const files = state.attachments.map((file) => ({ ...file }));
   if ((!text && !files.length) || state.sending) return;
 
+  // 服务没连上：不发、不写浏览器本地库，先把原因说清楚
+  if (state.disconnected) {
+    toast('本地服务未连接，先启动 A.FVision.bat，记录要存到 U 盘');
+    setServerBar(true);
+    scheduleReconnect();
+    return;
+  }
+
   if (!modelReady(currentModel())) {
     toast('这个模型还没填 API 密钥');
     openSettings();
@@ -856,6 +987,7 @@ async function sendMessage() {
   showHero(false);
   appendMessage(userMessage);
   scrollToBottom(true);
+  LS.set('lastConv', conv.id);
   await persist(conv, false);
 
   await reply(conv);
@@ -1387,13 +1519,26 @@ async function persist(conv, refresh = true) {
 /* 空态书法打字机                                                      */
 /* ================================================================== */
 
-const HEADLINE_GROUPS = [['如切如磋，如琢如磨'], ['不诱于誉，不恐于诽', '率道而行，端然正己']];
-const TYPE_DELAY_MS = 105;
+const HEADLINE_GROUPS = [
+  ['大衍有道，静水无痕'],
+  ['大象无形，大音希声'],
+  ['持心若水，立身同竹'],
+  ['谋定后动，知止有得'],
+  ['不困于群，不囿于俗'],
+  ['群言不惑，独行不惧'],
+  ['百炼成钢，绕指成柔'],
+  ['和光同尘，独坐防心'],
+  ['白衣卿相，羽衣蹁跹'],
+  ['龙行虎步，我行我素'],
+  ['傲骨铮铮，如如不动'],
+  ['枯骨吻花，向死而生'],
+  ['神本无相，阴阳同归'],
+];
+const TYPE_DELAY_MS = 210;
 const DELETE_DELAY_MS = 55;
 const OPEN_DELAY_MS = 320;
-const SEGMENT_GAP_MS = 420;
 const GROUP_GAP_MS = 640;
-const GROUP_HOLD_MS = 20000;
+const GROUP_HOLD_MS = 18000;
 
 function splitGraphemes(value) {
   if (typeof Intl.Segmenter === 'function') {
@@ -1413,7 +1558,8 @@ function shuffledOrder(previous, count) {
   return order;
 }
 
-class HeadlineTypewriter {
+/* 空态题词：逐字打出来、停一会儿、再逐字擦掉，换下一句 */
+class HeroTypewriter {
   constructor(element) {
     this.el = element;
     this.timers = new Set();
@@ -1463,7 +1609,7 @@ class HeadlineTypewriter {
       done();
       return;
     }
-    const graphemes = splitGraphemes(this.el.textContent || '');
+    const graphemes = splitGraphemes(this.el?.textContent || '');
     let length = graphemes.length;
     const step = () => {
       length -= 1;
@@ -1474,31 +1620,22 @@ class HeadlineTypewriter {
     this.schedule(step, DELETE_DELAY_MS);
   }
 
-  nextGroup() {
+  nextIndex() {
     if (!this.order.length) this.order = shuffledOrder(this.previous, HEADLINE_GROUPS.length);
     return this.order.shift() ?? 0;
   }
 
-  playGroup() {
-    const index = this.nextGroup();
-    const group = HEADLINE_GROUPS[index];
-    const hold = GROUP_HOLD_MS / group.length;
-
-    const playSegment = (segmentIndex) => {
-      this.type(group[segmentIndex], () => {
-        this.schedule(() => {
-          this.erase(() => {
-            if (segmentIndex + 1 < group.length) {
-              this.schedule(() => playSegment(segmentIndex + 1), SEGMENT_GAP_MS);
-              return;
-            }
-            this.previous = index;
-            this.schedule(() => this.playGroup(), GROUP_GAP_MS);
-          });
-        }, hold);
-      });
-    };
-    playSegment(0);
+  playPhrase() {
+    const index = this.nextIndex();
+    const text = HEADLINE_GROUPS[index][0];
+    this.type(text, () => {
+      this.schedule(() => {
+        this.erase(() => {
+          this.previous = index;
+          this.schedule(() => this.playPhrase(), GROUP_GAP_MS);
+        });
+      }, GROUP_HOLD_MS);
+    });
   }
 
   start() {
@@ -1507,13 +1644,12 @@ class HeadlineTypewriter {
     this.previous = -1;
     this.order = [];
     this.render('');
-    this.schedule(() => this.playGroup(), OPEN_DELAY_MS);
+    this.schedule(() => this.playPhrase(), OPEN_DELAY_MS);
   }
 
-  stop(restore) {
+  stop() {
     this.clear();
     this.generation += 1;
-    if (restore && this.el) this.el.textContent = '';
   }
 }
 
@@ -2793,7 +2929,7 @@ const SUB_RENDERERS = {
       `<div class="font-preview">` +
       `<div class="font-bubble">预览文字大小</div>` +
       `<p class="font-note">你可以拖动滑块来调整字体大小。</p>` +
-      `<p class="font-note">如果在使用过程中存在问题或建议，可反馈给 A.ForgeV 团队。</p>` +
+      `<p class="font-note">如果在使用过程中存在问题或建议，可反馈给 A.FVision 团队。</p>` +
       `</div>` +
       `<div class="font-panel">` +
       `<div class="font-row"><span>跟随系统</span>` +
@@ -2890,7 +3026,7 @@ function openLogin(options = {}) {
   clearInterval(state.login.timer);
 
   $('#loginPageTitle').textContent = mode === 'bind' ? `绑定${channel === 'phone' ? '手机号' : '邮箱'}` : '登录';
-  $('#loginHeading').textContent = mode === 'bind' ? `绑定${channel === 'phone' ? '手机号' : '邮箱'}` : '登录 A.ForgeV';
+  $('#loginHeading').textContent = mode === 'bind' ? `绑定${channel === 'phone' ? '手机号' : '邮箱'}` : '登录 A.FVision';
   $('#loginSub').textContent =
     mode === 'bind'
       ? '绑定后可以用它登录同一个账户；不绑定也不影响使用。'
@@ -3083,6 +3219,29 @@ function toggleSidebar() {
   const collapsed = document.body.dataset.sidebar === 'collapsed';
   if (collapsed) delete document.body.dataset.sidebar;
   else document.body.dataset.sidebar = 'collapsed';
+}
+
+/* ================================================================== */
+/* 模式选择：THINK（对话）/ WORK（工作台）                              */
+/* ================================================================== */
+
+function setScreen(name) {
+  document.body.dataset.screen = name;
+  const gate = $('#modeGate');
+  const work = $('#workView');
+  if (gate) gate.hidden = name !== 'modes';
+  if (work) work.hidden = name !== 'work';
+}
+
+function enterMode(name) {
+  setScreen(name);
+  if (name === 'think' && isNarrow()) closeDrawer();
+  if (name === 'think') $('#input')?.focus();
+}
+
+function backToModes() {
+  if (document.body.dataset.drawer === 'open') closeDrawer();
+  setScreen('modes');
 }
 
 /* ================================================================== */
@@ -3318,12 +3477,31 @@ function messageFilesHtml(files) {
 /* ================================================================== */
 
 function bindUI() {
+  // 「本地服务未连接」条上的重试
+  $('#serverRetry')?.addEventListener('click', async () => {
+    if (await tryConnect()) {
+      setServerBar(false);
+      updateModeLabels();
+      await refreshList();
+      await mergeLocalIntoServer();
+      const target = LS.get('lastConv', '') || state.convs[0]?.id || '';
+      const blank = !state.current || !(state.current.messages || []).length;
+      if (blank && target && state.convs.some((conv) => conv.id === target)) {
+        await openConversation(target);
+      }
+      toast('已连上本地服务，记录回来了');
+    } else {
+      toast('还是连不上：A.FVision.bat 那个窗口没在运行');
+      scheduleReconnect();
+    }
+  });
+
   document.addEventListener('click', (event) => {
     const action = event.target.closest('[data-action]');
     if (action) {
       const name = action.dataset.action;
       if (name === 'new-chat') newChat(true);
-      else if (name === 'close-sidebar') isNarrow() ? closeDrawer() : toggleSidebar();
+      else if (name === 'close-sidebar') backToModes();
     }
 
     const codeButton = event.target.closest('.code-copy');
@@ -3412,6 +3590,14 @@ function bindUI() {
   $('#menuBtn').addEventListener('click', toggleSidebar);
   $('#scrim').addEventListener('click', closeDrawer);
 
+  // 启动就是模式选择页；点卡片进 THINK / WORK
+  $('#modeGate').addEventListener('click', (event) => {
+    const card = event.target.closest('[data-mode]');
+    if (!card) return;
+    enterMode(card.dataset.mode);
+  });
+  $('#workBack').addEventListener('click', backToModes);
+
   $('#sendBtn').addEventListener('click', sendMessage);
   $('#stopBtn').addEventListener('click', stopStreaming);
 
@@ -3419,6 +3605,8 @@ function bindUI() {
   $('#input').addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
     if (event.isComposing) return;
+    // Ctrl+Enter / Cmd+Enter 换行，不发送
+    if (event.ctrlKey || event.metaKey) return;
     const coarse = window.matchMedia?.('(pointer: coarse)').matches;
     if (event.shiftKey || coarse) return;
     event.preventDefault();
@@ -3827,11 +4015,13 @@ async function regenerate(messageId) {
 }
 
 function updateModeLabels() {
-  const label = window.AFVNative
-    ? 'ANDROID APP'
-    : state.mode === 'server'
-      ? 'LOCAL SERVER'
-      : 'BROWSER MODE';
+  const label = state.disconnected
+    ? 'OFFLINE'
+    : window.AFVNative
+      ? 'ANDROID APP'
+      : state.mode === 'server'
+        ? 'LOCAL SERVER'
+        : 'BROWSER MODE';
   $('#sbReady').innerHTML = `<i class="dot"></i>${label}`;
 }
 
@@ -3841,6 +4031,10 @@ boot();
 window.AFV = {
   back() {
     try {
+      if (document.body.dataset.screen === 'work') {
+        backToModes();
+        return true;
+      }
       if (state.menu) {
         closeMenu();
         return true;

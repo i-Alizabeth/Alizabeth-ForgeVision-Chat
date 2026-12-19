@@ -7,15 +7,123 @@
 <meta name="theme-color" content="#17181c" media="(prefers-color-scheme: dark)" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-<meta name="apple-mobile-web-app-title" content="A.ForgeV" />
+<meta name="apple-mobile-web-app-title" content="A.FVision" />
 <meta name="mobile-web-app-capable" content="yes" />
-<title>A.ForgeV</title>
+<title>A.FVision</title>
 <link rel="manifest" href="./manifest.webmanifest" />
 <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
 <link rel="apple-touch-icon" href="./icons/icon-192.png" />
 <link rel="stylesheet" href="./styles.css" />
 </head>
 <body data-theme="light">
+
+<!-- ===================== 开机动画（淡出后露出模式选择） ===================== -->
+<div class="boot-layer" id="bootLayer">
+  <iframe id="bootFrame" src="./boot.html" title="A.FVision 启动动画" scrolling="no" tabindex="-1"></iframe>
+</div>
+
+<!-- ===================== 模式选择（每次启动先选 THINK / WORK） ===================== -->
+<div class="mode-gate" id="modeGate">
+  <div class="mg-glow" aria-hidden="true"></div>
+  <canvas class="mg-fx" id="mgFx" aria-hidden="true"></canvas>
+
+  <header class="mg-top">
+    <div class="mg-brand">
+      <svg class="mg-mark" viewBox="0 0 48 48" fill="none" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true">
+        <defs>
+          <linearGradient id="mgMark" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ffffff" />
+            <stop offset="0.55" stop-color="#cfd8ff" />
+            <stop offset="1" stop-color="#7fe3d4" />
+          </linearGradient>
+        </defs>
+        <path d="M7 40.5 24 8l17 32.5" stroke="url(#mgMark)" />
+        <path d="M16.4 40.5 24 26l7.6 14.5" stroke="url(#mgMark)" />
+      </svg>
+      <span class="mg-brand-text">
+        <b class="mg-ename">A. FVISION</b>
+        <span class="mg-cname">推想视限</span>
+      </span>
+    </div>
+  </header>
+
+  <main class="mg-main">
+    <div class="mg-copy">
+      <h1 class="mg-title">
+        <span>A space to</span>
+        <span class="mg-em">think,</span>
+        <span class="mg-em">work,</span>
+        <span>and build.</span>
+      </h1>
+      <p class="mg-lead">Local-first AI workspace.<br />One place to talk, one to work.</p>
+    </div>
+
+    <div class="mg-stage">
+      <div class="mg-orbit" aria-hidden="true">
+        <svg viewBox="0 0 640 640" fill="none" stroke-width="1">
+          <defs>
+            <linearGradient id="mgRing" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#c4b0ff" stop-opacity="0.38" />
+              <stop offset="0.52" stop-color="#8f7bff" stop-opacity="0.14" />
+              <stop offset="1" stop-color="#4fd6c8" stop-opacity="0.30" />
+            </linearGradient>
+          </defs>
+          <ellipse cx="320" cy="320" rx="300" ry="122" transform="rotate(-26 320 320)" stroke="url(#mgRing)" />
+          <ellipse cx="320" cy="320" rx="300" ry="122" transform="rotate(38 320 320)" stroke="url(#mgRing)" />
+        </svg>
+      </div>
+
+      <div class="mg-ball" aria-hidden="true"><span class="mg-ball-a">A</span></div>
+
+      <svg class="mg-links" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <line class="mg-link" data-for="think" x1="66.5" y1="33.5" x2="79" y2="21" />
+        <line class="mg-link" data-for="work" x1="33.5" y1="66.5" x2="21" y2="79" />
+      </svg>
+
+      <span class="mg-tag" data-for="think" style="left:79%;top:21%">THINK</span>
+      <span class="mg-tag" data-for="work" style="left:21%;top:79%">WORK</span>
+
+      <button class="mg-node" type="button" data-mode="think" style="--nx:66.5%;--ny:33.5%" aria-label="THINK">
+        <span class="mg-dot"></span>
+      </button>
+      <button class="mg-node" type="button" data-mode="work" style="--nx:33.5%;--ny:66.5%" aria-label="WORK">
+        <span class="mg-dot"></span>
+      </button>
+    </div>
+  </main>
+
+  <footer class="mg-foot">
+    <span class="mg-tags">
+      <b>THINK</b><i></i><b>WORK</b><i></i><span>LOCAL FIRST</span><i></i><span>OWN KEY</span>
+    </span>
+    <span class="mg-ver" id="mgVer">v0.1.0-rc.2</span>
+  </footer>
+</div>
+
+<!-- ===================== WORK 工作台（先把路搭好，内容后补） ===================== -->
+<div class="work-view" id="workView" hidden>
+  <header class="work-head">
+    <button class="sb-ghost" type="button" id="workBack" aria-label="返回模式选择">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
+    </button>
+    <span class="work-title">WORK</span>
+    <span class="work-sub">工作台</span>
+  </header>
+  <div class="work-body">
+    <div class="work-placeholder">
+      <p class="work-line">工作台还没搭</p>
+      <p class="work-note">模型路由、工具调用会从这里接进来</p>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 本地服务未连接（电脑端专用） ===================== -->
+<div class="server-bar" id="serverBar" hidden>
+  <span class="server-bar-dot" aria-hidden="true"></span>
+  <b>本地服务未连接</b>
+  <span>记录只会存到 U 盘的 data 目录 · 先双击 A.FVision.bat，再刷新本页</span>
+  <button type="button" id="serverRetry">重试</button>
+</div>
 
 <!-- ============================ 侧栏 ============================ -->
 <aside class="sidebar" id="sidebar" aria-label="会话列表">
@@ -24,7 +132,7 @@
       <span class="sb-logo" aria-label="AFV">AFV</span>
       <span class="sb-ready" id="sbReady"><i class="dot"></i>SESSION READY</span>
     </div>
-    <button class="sb-ghost" data-action="close-sidebar" aria-label="收起侧栏">
+    <button class="sb-ghost" data-action="close-sidebar" aria-label="返回模式选择">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
     </button>
   </div>
@@ -127,7 +235,7 @@
         </button>
       </div>
       <div class="attach-tray" id="attachTray" hidden></div>
-      <textarea id="input" rows="1" placeholder="给 A.ForgeV 发送消息…" enterkeyhint="send" autocomplete="off"></textarea>
+      <textarea id="input" rows="1" placeholder="给 A.FVision 发送消息…" enterkeyhint="send" autocomplete="off"></textarea>
       <div class="composer-tools">
         <div class="ct-left">
           <button class="tool-btn" id="attachBtn" title="添加文件（docx / 图片 / 文本）">
@@ -266,7 +374,7 @@
   <div class="login-body">
     <div class="login-brand">
       <span class="login-logo">AFV</span>
-      <h1 id="loginHeading">登录 A.ForgeV</h1>
+      <h1 id="loginHeading">登录 A.FVision</h1>
       <p id="loginSub">手机号或邮箱都可以，登录只用来区分账户，对话仍然只存在这台设备。</p>
     </div>
 
@@ -374,5 +482,23 @@
 </script>
 
 <script type="module" src="./app.js"></script>
+<script type="module" src="./home-fx.js"></script>
+
+<!-- 开机动画：播完（或 14 秒兜底）淡出，露出下面的 A.FVision -->
+<script>
+  (function () {
+    var layer = document.getElementById('bootLayer');
+    function off() {
+      if (!layer || layer.dataset.off) return;
+      layer.dataset.off = '1';
+      layer.classList.add('is-off');
+      setTimeout(function () { layer.remove(); }, 700);
+    }
+    window.addEventListener('message', function (e) {
+      if (e.data && e.data.type === 'afv-boot-done') off();
+    });
+    setTimeout(off, 14000);
+  })();
+</script>
 </body>
 </html>

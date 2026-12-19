@@ -13,7 +13,7 @@
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", monospace;
-  --font-brush: "STXingkai", "华文行楷", "STKaiti", "楷体", "KaiTi", "Noto Serif SC", serif;
+  --font-brush: "HYQingYunJ", "汉仪青云简", "STXingkai", "华文行楷", "STKaiti", "楷体", "KaiTi", "Noto Serif SC", serif;
 
   --ink: #1d2126;
   --ink-2: #4b5158;
@@ -510,12 +510,11 @@ a { color: var(--blue-ink); }
   margin: 0;
   min-height: 1.4em;
   font-family: var(--font-brush);
-  font-weight: 700;
+  font-weight: 400;
   font-size: clamp(30px, 4.6vw, 46px);
   line-height: 1.28;
   letter-spacing: 0.05em;
   color: var(--ink);
-  -webkit-text-stroke: 0.6px var(--ink);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -530,8 +529,9 @@ a { color: var(--blue-ink); }
   box-shadow: 0 0 9px rgba(77, 107, 254, 0.45);
   display: inline-block;
   flex: none;
+  align-self: flex-end;
+  margin-bottom: 0.29em;
   animation: caret-blink 1.05s step-end infinite;
-  margin-left: 3px;
 }
 @keyframes caret-blink { 0%, 48% { opacity: 1; } 49%, 100% { opacity: 0; } }
 
@@ -550,7 +550,7 @@ a { color: var(--blue-ink); }
 /* ---------------------------- 消息流 ---------------------------- */
 
 .flow {
-  max-width: 700px;
+  max-width: 680px;
   margin: 0 auto;
   padding: 8px 0 32px;
   display: flex;
@@ -632,18 +632,21 @@ body[data-theme="dark"] .msg-ai .who .who-logo.is-mono { filter: invert(1); }
 }
 .md > *:first-child { margin-top: 0; }
 .md > *:last-child { margin-bottom: 0; }
-.md p { margin: 0 0 0.95em; }
+.md p { margin: 0 0 1.05em; }
 .md h1, .md h2, .md h3, .md h4 {
-  margin: 1.5em 0 0.6em;
-  line-height: 1.4;
-  font-weight: 650;
+  margin: 1.7em 0 0.7em;
+  line-height: 1.38;
+  font-weight: 700;
+  letter-spacing: 0.005em;
 }
-.md h1 { font-size: 1.4em; }
-.md h2 { font-size: 1.24em; }
-.md h3 { font-size: 1.1em; }
-.md h4 { font-size: 1em; }
-.md ul, .md ol { margin: 0 0 1em; padding-left: 1.35em; }
-.md li { margin: 0.32em 0; }
+.md h1 { font-size: 1.52em; }
+.md h2 { font-size: 1.32em; }
+.md h3 { font-size: 1.16em; }
+.md h4 { font-size: 1.04em; }
+.md > *:first-child { margin-top: 0; }
+.md ul, .md ol { margin: 0 0 1.05em; padding-left: 1.4em; }
+.md li { margin: 0.42em 0; }
+.md li::marker { color: var(--muted); }
 .md li > p { margin: 0; }
 .md blockquote {
   margin: 0 0 1em;
@@ -654,7 +657,8 @@ body[data-theme="dark"] .msg-ai .who .who-logo.is-mono { filter: invert(1); }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 1.6em 0; }
 .md a { color: var(--blue-ink); text-decoration: none; border-bottom: 1px solid rgba(77, 107, 254, 0.3); }
 .md a:hover { border-bottom-color: var(--blue); }
-.md strong { font-weight: 650; }
+.md strong { font-weight: 700; color: var(--ink); }
+.md em { font-style: italic; }
 .md code {
   font-family: var(--font-mono);
   font-size: 0.86em;
@@ -1461,7 +1465,7 @@ body[data-sidebar="collapsed"] .main { inset: 0; }
   .topbar { height: 50px; padding: 0 10px 0 6px; }
   .tb-title { max-width: 52vw; font-size: 13.5px; }
 
-  .chat-scroll { padding: 0 14px; }
+  .chat-scroll { padding: 0 26px; }
   .flow { padding-bottom: 22px; gap: 22px; }
 
   .hero { min-height: calc(100dvh - 200px); padding: 4vh 0 3vh; }
@@ -2175,6 +2179,10 @@ body[data-theme="dark"] .model-test-out.ok {
 @media (hover: hover) and (pointer: fine) {
   .toc-rail.has-items { display: flex; }
 }
+/* 窄屏一律用左滑，别在正文右边留一列线 */
+@media (max-width: 760px) {
+  .toc-rail { display: none !important; }
+}
 .toc-rail i {
   display: block;
   width: 14px;
@@ -2443,4 +2451,459 @@ body[data-theme="dark"] .model-test-out.ok {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 180px;
+}
+
+/* ==========================================================================
+   本地服务未连接提示条（电脑端专用，方角 + 红边）
+   ========================================================================== */
+.server-bar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 11px 16px;
+  background: #1d2126;
+  color: #fff;
+  border-bottom: 2px solid #d9504e;
+  font: 500 12.5px/1.45 var(--font-ui);
+}
+
+.server-bar-dot {
+  width: 7px;
+  height: 7px;
+  background: #d9504e;
+  box-shadow: 0 0 0 3px rgba(217, 80, 78, 0.18);
+  flex: none;
+}
+
+.server-bar b {
+  color: #ff8a80;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.server-bar span {
+  color: #b9bec6;
+}
+
+.server-bar button {
+  height: 27px;
+  padding: 0 14px;
+  border: 1px solid #4a5058;
+  background: transparent;
+  color: #fff;
+  font: 600 12px/1 var(--font-mono);
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.server-bar button:hover {
+  border-color: #d9504e;
+  color: #ff8a80;
+}
+
+/* ==========================================================================
+   开机动画层：iframe 播完淡出，露出下面的 A.FVision 界面
+   ========================================================================== */
+.boot-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: #000;
+  transition: opacity 0.5s ease;
+}
+
+.boot-layer.is-off {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.boot-layer iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000;
+}
+
+/* ===================== 首页 / 模式选择（暗调，THINK + WORK 同一页） ===================== */
+.mode-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  padding: 44px clamp(28px, 5vw, 72px) 34px;
+  background: #08080b;
+  color: #fff;
+  isolation: isolate;
+}
+.mode-gate[hidden] { display: none; }
+
+/* 紫蓝光晕：整页氛围的来源，全程只此一层 */
+.mg-glow {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(46% 42% at 70% 48%, rgba(124, 92, 255, 0.30), transparent 64%),
+    radial-gradient(38% 34% at 86% 73%, rgba(45, 212, 191, 0.14), transparent 70%),
+    radial-gradient(40% 38% at 14% 24%, rgba(66, 99, 255, 0.10), transparent 72%);
+}
+
+/* 氛围层：白点游动 + 鼠标像素轨迹，压在球上、标签下 */
+.mg-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* 舞台：球 + 轨道 + 球上两个点 */
+.mg-stage {
+  position: relative;
+  width: min(100%, 560px);
+  aspect-ratio: 1;
+  justify-self: end;
+  align-self: center;
+}
+
+.mg-orbit {
+  position: absolute;
+  left: -9%;
+  top: -9%;
+  width: 118%;
+  height: 118%;
+  z-index: 1;
+  pointer-events: none;
+}
+.mg-orbit svg { display: block; width: 100%; height: 100%; }
+
+/* 球：靛蓝 → 青绿渐变，左上柔光、右下青绿、内侧压暗 */
+.mg-ball {
+  position: absolute;
+  left: 14%;
+  top: 14%;
+  width: 72%;
+  height: 72%;
+  border-radius: 50%;
+  container-type: size;
+  z-index: 0;
+  background:
+    radial-gradient(circle at 76% 80%, rgba(88, 232, 214, 0.40) 0%, rgba(88, 232, 214, 0.13) 28%, transparent 54%),
+    radial-gradient(circle at 40% 96%, rgba(64, 208, 198, 0.12) 0%, transparent 50%),
+    radial-gradient(circle at 30% 24%, rgba(206, 216, 255, 0.62) 0%, rgba(126, 140, 246, 0.48) 22%, rgba(72, 84, 206, 0.42) 50%, rgba(24, 56, 108, 0.30) 76%, rgba(6, 22, 26, 0.18) 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.055),
+    inset -24px -30px 90px rgba(4, 16, 22, 0.45),
+    inset 18px 14px 60px rgba(255, 255, 255, 0.09),
+    0 30px 120px rgba(46, 150, 190, 0.22);
+}
+.mg-ball::after {
+  content: '';
+  position: absolute;
+  left: 20%;
+  top: 14%;
+  width: 30%;
+  height: 21%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.32), transparent 72%);
+  filter: blur(10px);
+}
+
+/* 球面大写 A */
+.mg-ball-a {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-family: Arial, "Helvetica Neue", "Segoe UI", sans-serif;
+  font-weight: 600;
+  font-size: 36cqw;
+  line-height: 0.9;
+  letter-spacing: -0.02em;
+  transform: translateY(-3%);
+  background-image: linear-gradient(168deg, rgba(255, 255, 255, 0.96) 0%, rgba(232, 252, 248, 0.84) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* 虚线：只在靠近对应白圈时出现 */
+.mg-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 1;
+}
+.mg-link {
+  stroke: rgba(255, 255, 255, 0.62);
+  stroke-width: 0.22;
+  stroke-dasharray: 1.1 1.5;
+  opacity: 0;
+  transition: opacity 0.24s;
+}
+.mg-stage:has(.mg-node[data-mode='think']:hover) .mg-link[data-for='think'],
+.mg-stage:has(.mg-node[data-mode='work']:hover) .mg-link[data-for='work'] {
+  opacity: 1;
+}
+
+/* 小白圈：可点范围远大于圆圈本身 */
+.mg-node {
+  position: absolute;
+  left: var(--nx);
+  top: var(--ny);
+  width: 210px;
+  height: 210px;
+  margin: -105px 0 0 -105px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  z-index: 3;
+}
+.mg-node:focus-visible { outline: none; }
+.mg-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 13px;
+  height: 13px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  border: 1.6px solid rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.18);
+  transition: background 0.24s, box-shadow 0.24s, transform 0.24s;
+}
+.mg-node:hover .mg-dot,
+.mg-node:focus-visible .mg-dot {
+  background: #fff;
+  transform: scale(1.18);
+  box-shadow: 0 0 0 7px rgba(255, 255, 255, 0.12), 0 0 18px rgba(255, 255, 255, 0.35);
+}
+
+/* 标签小框：Calibri、直角、暗底细边 */
+.mg-tag {
+  position: absolute;
+  z-index: 3;
+  transform: translate(-50%, -50%) scale(0.96);
+  padding: 6px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(150deg, rgba(18, 15, 32, 0.82), rgba(8, 8, 13, 0.74));
+  font-family: Calibri, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1.1;
+  letter-spacing: 0.18em;
+  color: #fff;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.24s, transform 0.24s;
+}
+.mg-stage:has(.mg-node[data-mode='think']:hover) .mg-tag[data-for='think'],
+.mg-stage:has(.mg-node[data-mode='work']:hover) .mg-tag[data-for='work'] {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+/* 顶部品牌行 */
+.mg-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+}
+.mg-brand { display: flex; align-items: center; gap: 16px; }
+.mg-mark { width: 38px; height: 38px; flex: none; }
+.mg-brand-text { display: flex; flex-direction: column; gap: 8px; }
+/* 英文名：汉仪雅酷黑 55W */
+.mg-ename {
+  font-family: "HYYakuHei 55W", "HYYakuHei", "汉仪雅酷黑 55W", "Segoe UI", sans-serif;
+  font-weight: 400;
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: 0.24em;
+  background-image: linear-gradient(96deg, #ffffff 0%, #dfe7ff 60%, #a9e3da 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+/* 中文名：三极正典黑简体 */
+.mg-cname {
+  font-family: "sanjizhengdianheijianti", "三极正典黑简体", "Microsoft YaHei", sans-serif;
+  font-size: 17px;
+  line-height: 1;
+  letter-spacing: 0.18em;
+  background-image: linear-gradient(96deg, #ffffff 0%, #e6ecff 50%, #9fdfd6 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+/* 主体：左大字 / 右球 */
+.mg-main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(420px, 1.05fr);
+  gap: clamp(32px, 4.5vw, 76px);
+  align-items: center;
+  padding: 32px 0;
+}
+
+.mg-title {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  font-family: "Helvetica Neue", "Segoe UI", "Arial Black", system-ui, sans-serif;
+  font-weight: 900;
+  font-size: clamp(40px, 5.6vw, 74px);
+  line-height: 1.0;
+  letter-spacing: -0.022em;
+}
+/* 标题不做纯色：白行是「冷白 → 浅青」，强调行是「紫 → 青绿」 */
+.mg-title span {
+  background-image: linear-gradient(96deg, #ffffff 0%, #eef3ff 48%, #d3ebe7 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+.mg-title .mg-em {
+  font-style: italic;
+  background-image: linear-gradient(96deg, #c4b0ff 0%, #8f7bff 42%, #4fd6c8 100%);
+}
+
+.mg-lead {
+  margin: 26px 0 0;
+  font-family: "Segoe UI", "Helvetica Neue", system-ui, sans-serif;
+  font-size: 14.5px;
+  line-height: 1.85;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+
+/* 底部标签行 */
+.mg-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-top: 20px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+.mg-tags {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 10.5px;
+  letter-spacing: 0.2em;
+  color: rgba(255, 255, 255, 0.4);
+}
+.mg-tags b { font-weight: 600; color: rgba(255, 255, 255, 0.7); }
+.mg-tags i {
+  display: block;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #a78bfa;
+}
+.mg-ver {
+  font: 400 10px/1 var(--font-mono);
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.3);
+}
+
+/* ===================== WORK 工作台（占位） ===================== */
+.work-view {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--ink);
+}
+.work-view[hidden] { display: none; }
+
+.work-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.work-title {
+  font: 700 13px/1 "Dubai", "Segoe UI", sans-serif;
+  letter-spacing: 0.22em;
+}
+.work-sub {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+.work-body {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.work-placeholder { text-align: center; }
+.work-line { margin: 0 0 8px; font-size: 14px; color: var(--ink-2); }
+.work-note { margin: 0; font-size: 12px; color: var(--muted); letter-spacing: 0.04em; }
+
+@media (max-width: 880px) {
+  .mode-gate { padding: 26px 20px 22px; overflow-x: hidden; }
+  /* 窄屏球本身就小，外圈轨道会顶出边界，不画 */
+  .mg-orbit { display: none; }
+  .mg-glow {
+    background:
+      radial-gradient(58% 34% at 62% 46%, rgba(124, 92, 255, 0.30), transparent 66%),
+      radial-gradient(40% 26% at 78% 66%, rgba(45, 212, 191, 0.12), transparent 70%);
+  }
+  .mg-main {
+    grid-template-columns: 1fr;
+    align-content: center;
+    justify-items: center;
+    gap: 30px;
+    padding: 24px 0;
+  }
+  .mg-copy { width: 100%; }
+  .mg-title { font-size: clamp(36px, 10.6vw, 52px); }
+  .mg-lead { margin-top: 18px; font-size: 13.5px; }
+  .mg-stage {
+    width: min(82vw, 350px);
+    justify-self: center;
+  }
+  .mg-node { width: 132px; height: 132px; margin: -66px 0 0 -66px; }
+  .mg-tag {
+    font-size: 12px;
+    padding: 5px 9px;
+    letter-spacing: 0.16em;
+  }
+  /* 触屏没有 hover：两个入口默认就在 */
+  .mg-tag { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  .mg-link { opacity: 1; }
+  .mg-foot { flex-direction: column; align-items: flex-start; gap: 10px; width: 100%; }
+  .mg-tags { gap: 10px; font-size: 9.5px; letter-spacing: 0.14em; }
 }

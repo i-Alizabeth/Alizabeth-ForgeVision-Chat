@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>A.FVision</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="boot"></canvas>
+<script>
+(() => {
+  'use strict';
+
+  /* ============================================================
+     A.FVision 开机动画 · 运行时渲染
+     几何尺寸全部按参考片逐像素量出来（画布逻辑尺寸 2712×1220）
+     ============================================================ */
+  const W = 2712, H = 1220, CX = 1356;
+
+  const CAP = 58, BASE = 637, STEM = 10;             // 字标
+  const PILL_H = 66, PILL_TOP = 577, PILL_PAD = 55, PILL_TIP = 15, PILL_GAP = 58;
+  const BAR_X0 = 1062, BAR_X1 = 1649, BAR_Y0 = 1006, BAR_Y1 = 1030, BAR_TIP = 8;
+  const LABEL_BASE = 992, LABEL_LEFT = 1145, RIGHT_LEFT = 1515;
+  const POWERED_BASE = 1104;
+  const BR_LW = 8, TICK_LW = 6;
+
+  const LOGO = 'A.FORGEV';
+  const LABEL_A = '推想视限系统已激活';
+  const LABEL_B = '正在启动模型路由';
+  const LABEL_DONE = '正在启动…';
+  const RIGHT_A = '//1 ---';
+  const RIGHT_B = '//doit';
+  const POWERED = 'Powered by AlizabethOS';
+  const FALLBACK_VERSION = 'v0.1.0-rc.2';
+
+  const CN_FONT = '"汉仪雅酷黑 55W", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif';
+  const EN_FONT = '"Dubai", "Bahnschrift SemiCondensed", "Segoe UI", sans-serif';
+  const PILL_FONT = '"DIN Next LT Pro", "Segoe UI Light", "Segoe UI", sans-serif';
+  const POWER_FONT = 'Consolas, "Cascadia Mono", monospace';
+
+  /* ---------- 自适应画布 ---------- */
+  const canvas = document.getElementById('boot');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  let scale = 1, offX = 0, offY = 0;
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = canvas.clientWidth || window.innerWidth;
+    const ch = canvas.clientHeight || window.innerHeight;
+    canvas.width = Math.round(cw * dpr);
+    canvas.height = Math.round(ch * dpr);
+    scale = Math.min(canvas.width / W, canvas.height / H);
+    offX = (canvas.width - W * scale) / 2;
+    offY = (canvas.height - H * scale) / 2;
+  }
+
+  /* ---------- 字标：手绘几何字形（模仿参考片那套方切几何体） ---------- */
+  const GLYPH_W = { A: 54, '.': 13, F: 39, O: 54, R: 49, G: 54, E: 39, V: 54 };
+
+  // 方切几何字形：一律直线 + 切角，和参考片那套 DIN 味一致
+  const CHAMFER = 11;
+
+  function octaPath(c, x, y, w, h, ch) {
+    c.beginPath();
+    c.moveTo(x + ch, y);
+    c.lineTo(x + w - ch, y);
+    c.lineTo(x + w, y + ch);
+    c.lineTo(x + w, y + h - ch);
+    c.lineTo(x + w - ch, y + h);
+    c.lineTo(x + ch, y + h);
+    c.lineTo(x, y + h - ch);
+    c.lineTo(x, y + ch);
+    c.closePath();
+  }
+
+  function glyph(c, ch, x, base) {
+    const top = base - CAP, mid = base - CAP * 0.5, bot = base;
+    const w = GLYPH_W[ch] || 40;
+    const inner = STEM / 2;
+    c.lineWidth = STEM;
+    c.lineCap = 'butt';
+    c.lineJoin = 'miter';
+    c.strokeStyle = '#fff';
+    c.fillStyle = '#fff';
+
+    switch (ch) {
+      case 'A':
+        c.beginPath();
+        c.moveTo(x + inner, bot);
+        c.lineTo(x + w / 2, top);
+        c.lineTo(x + w - inner, bot);
+        c.stroke();
+        c.beginPath();
+        c.moveTo(x + w * 0.26, mid + 4);
+        c.lineTo(x + w * 0.74, mid + 4);
+        c.stroke();
+        break;
+      case '.':
+        c.fillRect(x + 1, bot - 10, 10, 10);
+        break;
+      case 'F':
+        c.beginPath();
+        c.moveTo(x + inner, bot);
+        c.lineTo(x + inner, top);
+        c.lineTo(x + w, top);
+        c.moveTo(x + inner, mid);
+        c.lineTo(x + w * 0.82, mid);
+        c.stroke();
+        break;
+      case 'E':
+        c.beginPath();
+        c.moveTo(x + w, top);
+        c.lineTo(x + inner, top);
+        c.lineTo(x + inner, bot);
+        c.lineTo(x + w, bot);
+        c.moveTo(x + inner, mid);
+        c.lineTo(x + w * 0.84, mid);
+        c.stroke();
+        break;
+      case 'O':
+        octaPath(c, x + inner, top + inner, w - STEM, CAP - STEM, CHAMFER);
+        c.stroke();
+        break;
+      case 'G':
+        octaPath(c, x + inner, top + inner, w - STEM, CAP - STEM, CHAMFER);
+        c.stroke();
+        // 右侧开一道口子，再把横杠插进去
+        c.save();
+        c.strokeStyle = '#000';
+        c.lineWidth = STEM * 1.9;
+        c.beginPath();
+        c.moveTo(x + w * 0.62, mid);
+        c.lineTo(x + w + 2, mid);
+        c.stroke();
+        c.restore();
+        c.beginPath();
+        c.moveTo(x + w * 0.54, mid);
+        c.lineTo(x + w - inner, mid);
+        c.stroke();
+        break;
+      case 'R': {
+        // 竖干
+        c.beginPath();
+        c.moveTo(x + inner, bot);
+        c.lineTo(x + inner, top);
+        c.stroke();
+        // 上半的碗
+        c.beginPath();
+        c.moveTo(x + inner, mid);
+        c.lineTo(x + inner, top);
+        c.lineTo(x + w - CHAMFER, top);
+        c.lineTo(x + w, top + CHAMFER);
+        c.lineTo(x + w, mid - CHAMFER);
+        c.lineTo(x + w - CHAMFER, mid);
+        c.lineTo(x + inner, mid);
+        c.stroke();
+        // 斜腿
+        c.beginPath();
+        c.moveTo(x + w * 0.42, mid - inner);
+        c.lineTo(x + w - inner, bot);
+        c.stroke();
+        break;
+      }
+      case 'V':
+        c.beginPath();
+        c.moveTo(x + inner, top);
+        c.lineTo(x + w / 2, bot);
+        c.lineTo(x + w - inner, top);
+        c.stroke();
+        break;
+      default:
+        break;
+    }
+  }
+
+  function logoWidth() {
+    let w = 0;
+    for (const ch of LOGO) w += (GLYPH_W[ch] || 40) + 14;
+    return w - 14;
+  }
+
+  function drawLogo(c, x, base) {
+    let cx = x;
+    for (const ch of LOGO) {
+      glyph(c, ch, cx, base);
+      cx += (GLYPH_W[ch] || 40) + 14;
+    }
+  }
+
+  /* ---------- 工具 ---------- */
+  function hexPath(c, x0, x1, y0, y1, tip) {
+    const yc = (y0 + y1) / 2;
+    c.beginPath();
+    c.moveTo(x0 + tip, y0); c.lineTo(x1 - tip, y0); c.lineTo(x1, yc);
+    c.lineTo(x1 - tip, y1); c.lineTo(x0 + tip, y1); c.lineTo(x0, yc);
+    c.closePath();
+  }
+
+  function trackWidth(c, text, tracking) {
+    let w = 0;
+    for (const ch of text) w += c.measureText(ch).width + tracking;
+    return w - tracking;
+  }
+
+  function drawTracked(c, text, x, y, tracking) {
+    let cx = x;
+    for (const ch of text) {
+      c.fillText(ch, cx, y);
+      cx += c.measureText(ch).width + tracking;
+    }
+  }
+
+  /* ---------- 版本号：运行时解析 ---------- */
+  let version = window.AFV_VERSION || FALLBACK_VERSION;
+  window.AFV_BOOT = {
+    version,
+    setProgress() {},
+    finish() {},
+    skip() {},
+    onDone: null,
+  };
+
+  async function resolveVersion() {
+    if (window.AFV_VERSION) { version = String(window.AFV_VERSION); return; }
+    try {
+      const res = await fetch('/api/health', { cache: 'no-store' });
+      const data = await res.json();
+      if (data && data.version) version = 'v' + String(data.version).replace(/^v/, '');
+    } catch (_) { /* 独立打开时用兜底版本 */ }
+  }
+
+  /* ---------- 时间线 ---------- */
+  const T = {
+    fadeIn: 300,
+    phaseA: 2300,
+    phaseB: 4900,
+    fill: 5300,
+    hold: 5600,
+    end: 6100,
+  };
+
+  let started = 0;
+  let external = null;   // 外部实时进度（0..1）
+  let finished = false;
+
+  const qs = new URLSearchParams(location.search);
+  const seek = Number(qs.get('t') || 0);
+
+  function progressAt(t) {
+    if (external != null) return external;
+    if (t < T.phaseA) return 0;                                        // 阶段一不走进度，走流光
+    if (t < T.phaseB) return 0.96 * ((t - T.phaseA) / (T.phaseB - T.phaseA));
+    if (t < T.fill) return 0.96 + 0.04 * ((t - T.phaseB) / (T.fill - T.phaseB));
+    return 1;
+  }
+
+  /* 阶段一：胶囊里一道柔光从左扫到右，循环（原片就是这样，不是进度条） */
+  function shimmer(c, t) {
+    const inner = { x0: BAR_X0 + BAR_TIP, x1: BAR_X1 - BAR_TIP, y0: BAR_Y0 + 5, y1: BAR_Y1 - 5 };
+    const span = inner.x1 - inner.x0;
+    const period = 1500;
+    const k = (((t - T.fadeIn) % period) + period) % period / period;
+    const bandW = span * 0.55;
+    const bx = inner.x0 - bandW + (span + bandW) * k;
+
+    c.save();
+    hexPath(c, BAR_X0, BAR_X1, BAR_Y0, BAR_Y1, BAR_TIP);
+    c.clip();
+    const g = c.createLinearGradient(bx, 0, bx + bandW, 0);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.35, 'rgba(255,255,255,0.35)');
+    g.addColorStop(0.72, 'rgba(255,255,255,1)');
+    g.addColorStop(1, 'rgba(255,255,255,0.9)');
+    c.fillStyle = g;
+    c.filter = 'blur(3px)';
+    c.fillRect(bx, inner.y0, bandW, inner.y1 - inner.y0);
+    c.filter = 'none';
+    c.restore();
+  }
+
+  function draw(t) {
+    const c = ctx;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.fillStyle = '#000';
+    c.fillRect(0, 0, canvas.width, canvas.height);
+    c.setTransform(scale, 0, 0, scale, offX, offY);
+
+    // 淡入淡出
+    let k = 1;
+    if (t < T.fadeIn) k = t / T.fadeIn;
+    else if (t > T.hold) k = Math.max(0, (T.end - t) / (T.end - T.hold));
+    c.globalAlpha = Math.min(1, Math.max(0, k));
+
+    // ---- 左右括号 ----
+    c.strokeStyle = '#fff';
+    c.lineCap = 'round';
+    c.shadowColor = 'rgba(255,255,255,0.4)';
+    c.shadowBlur = 9;
+    const drawBracket = (dir) => {
+      const vx = dir > 0 ? 622 : W - 622;
+      const tx = dir > 0 ? 755 : W - 755;
+      c.lineWidth = BR_LW;
+      c.beginPath();
+      c.moveTo(tx, 368); c.lineTo(vx, 610); c.lineTo(tx, 852);
+      c.stroke();
+      // 外侧细横线，向外渐隐
+      const g = c.createLinearGradient(vx, 0, dir > 0 ? 508 : W - 508, 0);
+      g.addColorStop(0, 'rgba(255,255,255,0.9)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      c.strokeStyle = g;
+      c.lineWidth = TICK_LW;
+      c.shadowBlur = 0;
+      c.beginPath();
+      c.moveTo(vx, 610);
+      c.lineTo(dir > 0 ? 508 : W - 508, 610);
+      c.stroke();
+      c.strokeStyle = '#fff';
+      c.shadowBlur = 16;
+    };
+    drawBracket(1);
+    drawBracket(-1);
+    c.shadowBlur = 0;
+
+    // ---- 字标 + 胶囊 ----
+    c.font = `700 87px ${EN_FONT}`;
+    const lw = trackWidth(c, LOGO, 10);
+    c.font = `300 40px ${PILL_FONT}`;
+    const pillTextW = trackWidth(c, version, 3);
+    const pillW = pillTextW + PILL_PAD * 2;
+    const blockW = lw + PILL_GAP + pillW;
+    const bx = CX - blockW / 2;
+
+    c.fillStyle = '#fff';
+    c.shadowColor = 'rgba(255,255,255,0.25)';
+    c.shadowBlur = 5;
+    c.font = `700 87px ${EN_FONT}`;
+    drawTracked(c, LOGO, bx, BASE, 10);
+    c.shadowBlur = 0;
+
+    const px0 = bx + lw + PILL_GAP;
+    const px1 = px0 + pillW;
+    c.save();
+    hexPath(c, px0, px1, PILL_TOP, PILL_TOP + PILL_H, PILL_TIP);
+    c.fillStyle = '#f7f7f7';
+    c.fill();
+    c.clip();
+    c.strokeStyle = 'rgba(0,0,0,0.055)';
+    c.lineWidth = 3;
+    for (let x = px0 - PILL_H; x < px1 + PILL_H; x += 17) {
+      c.beginPath();
+      c.moveTo(x, PILL_TOP + PILL_H);
+      c.lineTo(x + PILL_H, PILL_TOP);
+      c.stroke();
+    }
+    c.restore();
+
+    c.fillStyle = '#333';
+    c.font = `300 40px ${PILL_FONT}`;
+    drawTracked(c, version, px0 + PILL_PAD, PILL_TOP + PILL_H / 2 + 11, 3);
+
+    // ---- 标签行 ----
+    c.font = `400 24px ${CN_FONT}`;
+    c.fillStyle = '#fff';
+    c.shadowColor = 'rgba(255,255,255,0.5)';
+    c.shadowBlur = 10;
+
+    let label, right, centered;
+    const p = progressAt(t);
+    if (t < T.phaseA) { label = LABEL_A; right = ''; centered = true; }
+    else if (t < T.phaseB) { label = LABEL_B; right = t < 7000 ? RIGHT_A : RIGHT_B; centered = false; }
+    else { label = LABEL_DONE; right = ''; centered = true; }
+
+    if (label) {
+      if (centered) {
+        const w = trackWidth(c, label, 1);
+        drawTracked(c, label, CX - w / 2, LABEL_BASE, 1);
+      } else {
+        drawTracked(c, label, LABEL_LEFT, LABEL_BASE, 1);
+      }
+    }
+    if (right) {
+      c.font = `300 24px ${PILL_FONT}`;
+      drawTracked(c, right, RIGHT_LEFT, LABEL_BASE, 6);
+    }
+    c.shadowBlur = 0;
+
+    // ---- 进度条 ----
+    c.strokeStyle = '#fff';
+    c.lineWidth = 2;
+    c.shadowColor = 'rgba(255,255,255,0.5)';
+    c.shadowBlur = 10;
+    hexPath(c, BAR_X0, BAR_X1, BAR_Y0, BAR_Y1, BAR_TIP);
+    c.stroke();
+
+    if (t < T.phaseA) {
+      shimmer(c, t);
+    } else if (p >= 0.999) {
+      c.fillStyle = '#fff';
+      hexPath(c, BAR_X0, BAR_X1, BAR_Y0 + 1, BAR_Y1 - 1, BAR_TIP);
+      c.fill();
+    } else if (p > 0.004) {
+      const fx = BAR_X0 + (BAR_X1 - BAR_X0) * p;
+      const yc = (BAR_Y0 + BAR_Y1) / 2;
+      c.fillStyle = '#fff';
+      c.beginPath();
+      c.moveTo(BAR_X0 + BAR_TIP, BAR_Y0 + 4);
+      c.lineTo(Math.max(fx - BAR_TIP, BAR_X0 + BAR_TIP + 2), BAR_Y0 + 4);
+      c.lineTo(Math.max(fx, BAR_X0 + BAR_TIP + 4), yc);
+      c.lineTo(Math.max(fx - BAR_TIP, BAR_X0 + BAR_TIP + 2), BAR_Y1 - 4);
+      c.lineTo(BAR_X0 + BAR_TIP, BAR_Y1 - 4);
+      c.lineTo(BAR_X0, yc);
+      c.closePath();
+      c.fill();
+    }
+    c.shadowBlur = 0;
+
+    // ---- Powered by ----
+    c.font = `400 30px ${POWER_FONT}`;
+    const pw = trackWidth(c, POWERED, 1);
+    c.fillStyle = '#fff';
+    drawTracked(c, POWERED, CX - pw / 2, POWERED_BASE, 1);
+
+    c.globalAlpha = 1;
+  }
+
+  /* ---------- 主循环 ---------- */
+  function loop(now) {
+    if (!started) started = now - seek;
+    // 自愈：iframe 里首次布局可能拿不到尺寸，这里每帧校正一次
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const wantW = Math.round((canvas.clientWidth || window.innerWidth) * dpr);
+    const wantH = Math.round((canvas.clientHeight || window.innerHeight) * dpr);
+    if (wantW > 0 && wantH > 0 && (canvas.width !== wantW || canvas.height !== wantH)) resize();
+    const t = now - started;
+    try {
+      draw(t);
+    } catch (err) {
+      document.title = 'ERR: ' + (err && err.message);
+      console.error(err);
+      return;
+    }
+    if (t >= T.end) {
+      if (!finished) {
+        finished = true;
+        if (typeof window.AFV_BOOT.onDone === 'function') window.AFV_BOOT.onDone();
+        document.dispatchEvent(new CustomEvent('afv-boot-done'));
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: 'afv-boot-done' }, '*');
+          }
+        } catch (_) { /* 独立打开时忽略 */ }
+      }
+      return;   // 停在黑屏，由外层接管
+    }
+    requestAnimationFrame(loop);
+  }
+
+  window.AFV_BOOT.setProgress = (v) => { external = Math.max(0, Math.min(1, Number(v) || 0)); };
+  window.AFV_BOOT.finish = () => { external = 1; };
+  window.AFV_BOOT.skip = () => { started = performance.now() - T.end; };
+
+  window.addEventListener('resize', () => { resize(); });
+
+  // 字体没加载完就画，会先用回退字体量宽度，导致第一帧尺寸不对、字体一到位就跳一下。
+  // 所以：先把四款字体 load 完，再量一次布局，然后才开始跑时间线。
+  async function ensureFonts() {
+    const specs = [
+      `700 87px "Dubai"`,
+      `300 43px "DIN Next LT Pro"`,
+      `400 24px "HYYakuHei"`,
+      `400 34px "Consolas"`,
+    ];
+    try {
+      await Promise.all(specs.map((s) => document.fonts.load(s)));
+      await document.fonts.ready;
+    } catch (_) { /* 老浏览器就直接画 */ }
+  }
+
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => resize()).observe(canvas);
+  }
+
+  (async () => {
+    await ensureFonts();
+    await resolveVersion();
+    window.AFV_BOOT.version = version;
+    // 等两帧，确保 CSS 布局（100vw/100vh）已经稳定再量尺寸
+    requestAnimationFrame(() => {
+      resize();
+      requestAnimationFrame(loop);
+    });
+  })();
+})();
+</script>
+</body>
+</html>

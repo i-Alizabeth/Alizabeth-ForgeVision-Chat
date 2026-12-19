@@ -1,11 +1,12 @@
 /* ForgeVision service worker：外壳缓存，断网也能打开界面。
    策略：联网时优先取新文件（避免更新后看到旧界面），断网回落到缓存。 */
-const CACHE = 'forgevision-v2';
+const CACHE = 'forgevision-v7';
 const SHELL = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './home-fx.js',
   './markdown.js',
   './storage.js',
   './manifest.webmanifest',
