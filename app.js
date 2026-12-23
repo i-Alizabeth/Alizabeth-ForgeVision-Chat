@@ -6,6 +6,20 @@
 import { renderMarkdown, escapeHtml } from './markdown.js';
 import { createServerStore, createLocalStore } from './storage.js';
 import { docxToText } from './docx.js';
+import {
+  configureMemory,
+  memoryList,
+  memoryWrite,
+  memoryUpdate,
+  memoryConfirm,
+  memoryForget,
+  memoryPrompt,
+  memoryExport,
+  memoryImport,
+  isStale,
+  MEMORY_TOOL_DEFS,
+  runMemoryTool,
+} from './memory.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 
@@ -102,7 +116,7 @@ const MODELS = [
   },
 ];
 
-const APP_VERSION = '0.1.0-rc.2';
+const APP_VERSION = '0.1.2-rc.1';
 
 const SUB_TITLES = {
   account: '账号',
@@ -112,6 +126,7 @@ const SUB_TITLES = {
   language: '语言',
   appearance: '外观',
   font: '字体大小',
+  memory: '长期记忆',
   terms: '服务协议',
   help: '帮助与反馈',
   update: '检查更新',
@@ -204,6 +219,7 @@ async function boot() {
   const ver = $('#mgVer');
   if (ver) ver.textContent = `v${APP_VERSION}`;
   await detectMode();
+  configureMemory(state.mode, () => state.token);
   bindUI();
   setScreen('modes');
   updateAccountUI();
@@ -907,14 +923,38 @@ const FORMAT_HINT =
   '回答用 Markdown 组织，让层次一眼看得出来：先用一句话给结论；关键名词、结论、数字用 **粗体**；' +
   '分点时用列点；内容超过三段就加 ## 或 ### 小标题分组。不要写成一大段没有重点的流水账。';
 
-function buildPayload(messages) {
+function messageTextForMemory(message) {
+  const content = message?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((block) => block && block.type === 'text')
+      .map((block) => block.text || '')
+      .join('\n');
+  }
+  return '';
+}
+
+async function buildPayload(messages, options = {}) {
   const body = messages
     .map((message) => ({ role: message.role, content: messageContent(message) }))
     .filter((message) => {
       if (typeof message.content === 'string') return message.content.trim().length > 0;
       return Array.isArray(message.content) && message.content.length > 0;
     });
-  return [{ role: 'system', content: FORMAT_HINT }, ...body];
+
+  const system = [FORMAT_HINT];
+  if (options.memory !== false) {
+    const lastUser = [...messages].reverse().find((message) => message.role === 'user');
+    const query = messageTextForMemory(lastUser);
+    try {
+      const block = await memoryPrompt(query, { withTools: options.memoryTools !== false });
+      if (block) system.push(block);
+    } catch {
+      /* 记忆读取失败不能拖垮聊天 */
+    }
+  }
+  return [{ role: 'system', content: system.join('\n\n') }, ...body];
 }
 
 /* 我们的中立格式 → 各家协议 */
@@ -1110,8 +1150,25 @@ async function autoTitle(conv) {
   await persist(conv);
 }
 
+function memoryToolsAvailable(modelId) {
+  if (state.mode === 'server') return true;
+  return resolveModelRuntime(modelId).protocol === 'openai';
+}
+
+function memoryToolNote(name, result) {
+  if (!result || typeof result !== 'object' || result.error) return '';
+  if (name === 'memory_write' && result.written) {
+    return `已写入长期记忆 #${result.record?.id ?? ''}`;
+  }
+  if (name === 'memory_update' && result.updated) return `已更新长期记忆 #${result.id ?? ''}`;
+  if (name === 'memory_forget' && result.deleted) return `已删除长期记忆 #${result.id ?? ''}`;
+  if (name === 'memory_confirm' && result.confirmed) return '已确认长期记忆';
+  return '';
+}
+
 async function reply(conv) {
-  const payload = buildPayload(conv.messages);
+  const canUseTools = memoryToolsAvailable(conv.model);
+  let payload = await buildPayload(conv.messages, { memory: true, memoryTools: canUseTools });
   const assistant = { id: uid(), role: 'assistant', content: '', model: conv.model, createdAt: Date.now() };
   conv.messages.push(assistant);
 
@@ -1144,23 +1201,87 @@ async function reply(conv) {
   state.streamPaint = paint; // 回到前台时用它补画一次
 
   let thinking = false;
+  let toolsEnabled = canUseTools;
+  let toolRounds = 0;
+  const toolNotes = [];
   try {
-    await streamReply(payload, conv.model, (delta) => {
-      if (thinking) thinking = false;
-      text += delta;
-      if (performance.now() - last > 60) {
-        last = performance.now();
-        paint();
-      } else {
-        schedulePaint();
+    for (;;) {
+      let roundText = '';
+      let calls;
+      try {
+        calls = await streamReply(
+          payload,
+          conv.model,
+          (delta) => {
+            roundText += delta;
+            if (thinking) thinking = false;
+            text += delta;
+            if (performance.now() - last > 60) {
+              last = performance.now();
+              paint();
+            } else {
+              schedulePaint();
+            }
+          },
+          state.abort.signal,
+          () => {
+            // 思考模式先出一大段 reasoning，正文要等它跑完，先给个占位，别让人以为卡了
+            if (thinking || text) return;
+            thinking = true;
+            body.innerHTML = '<div class="thinking-line">正在思考…</div>';
+            maybeScroll();
+          },
+          toolsEnabled ? { tools: MEMORY_TOOL_DEFS } : {},
+        );
+      } catch (err) {
+        // 少数上游不接受 tools 参数：第一轮降级成普通对话再试一次
+        if (
+          toolsEnabled &&
+          toolRounds === 0 &&
+          err.name !== 'AbortError' &&
+          /tool|function|unsupported|not support|不支持/i.test(err.message || '')
+        ) {
+          toolsEnabled = false;
+          payload = await buildPayload(conv.messages, { memory: true, memoryTools: false });
+          continue;
+        }
+        throw err;
       }
-    }, state.abort.signal, () => {
-      // 思考模式先出一大段 reasoning，正文要等它跑完，先给个占位，别让人以为卡了
-      if (thinking || text) return;
-      thinking = true;
-      body.innerHTML = '<div class="thinking-line">正在思考…</div>';
-      maybeScroll();
-    });
+
+      if (!Array.isArray(calls) || !calls.length) break;
+      if (!toolsEnabled) break;
+      if (toolRounds >= 4) break;
+      toolRounds += 1;
+
+      const toolCalls = calls.map((call, index) => ({
+        id: call.id || `call_${Date.now().toString(36)}_${index}`,
+        type: 'function',
+        function: { name: call.name, arguments: call.arguments || '{}' },
+      }));
+      payload.push({ role: 'assistant', content: roundText || null, tool_calls: toolCalls });
+
+      for (const call of toolCalls) {
+        let args = {};
+        try {
+          args = JSON.parse(call.function.arguments || '{}');
+        } catch {
+          args = {};
+        }
+        const result = call.function.name.startsWith('memory_')
+          ? await runMemoryTool(call.function.name, args)
+          : { error: { code: 'UNKNOWN_TOOL', message: `未知工具：${call.function.name}` } };
+        payload.push({
+          role: 'tool',
+          tool_call_id: call.id,
+          content: JSON.stringify(result),
+        });
+        const note = memoryToolNote(call.function.name, result);
+        if (note) {
+          toolNotes.push(note);
+          toast(note);
+        }
+      }
+    }
   } catch (err) {
     if (err.name !== 'AbortError') {
       if (/密码|401/.test(err.message || '')) {
@@ -1172,6 +1293,7 @@ async function reply(conv) {
   } finally {
     if (paintTimer) clearTimeout(paintTimer);
     state.streamPaint = null;
+    if (!text.trim() && toolNotes.length) text = toolNotes.join('\n\n');
     assistant.content = text;
     state.sending = false;
     state.abort = null;
@@ -1315,7 +1437,7 @@ async function readError(res) {
   return message;
 }
 
-async function streamReply(messages, model, onDelta, signal, onReasoning) {
+async function streamReply(messages, model, onDelta, signal, onReasoning, options = {}) {
   const isServer = state.mode === 'server';
   const rt = resolveModelRuntime(model);
   const base = rt.baseUrl;
@@ -1323,7 +1445,7 @@ async function streamReply(messages, model, onDelta, signal, onReasoning) {
 
   if (!isServer && rt.protocol === 'anthropic') {
     await anthropicChat({ messages, rt, base, onDelta, onReasoning, signal });
-    return;
+    return [];
   }
 
   const url = isServer ? '/api/chat' : `${base}/chat/completions`;
@@ -1336,10 +1458,18 @@ async function streamReply(messages, model, onDelta, signal, onReasoning) {
 
   const payload = {
     model: rt.upstream,
-    messages: messages.map((message) => ({ ...message, content: toOpenAIContent(message.content) })),
+    // 保留 tool_calls / tool_call_id 等字段；只有 content 需要转成各家格式
+    messages: messages.map((message) => {
+      const next = { ...message };
+      if (message.content !== undefined && message.content !== null) {
+        next.content = toOpenAIContent(message.content);
+      }
+      return next;
+    }),
     stream: true,
     temperature: 1,
   };
+  if (Array.isArray(options.tools) && options.tools.length) payload.tools = options.tools;
   if (isServer) {
     if (rt.apiKey) payload.apiKey = rt.apiKey;
     payload.baseUrl = base;
@@ -1348,7 +1478,7 @@ async function streamReply(messages, model, onDelta, signal, onReasoning) {
 
   const res = await postJson(url, headers, JSON.stringify(payload), signal, isServer);
   if (!res.ok) throw new Error(await readError(res));
-  await readStream(res.body, onDelta, onReasoning);
+  return await readStream(res.body, onDelta, onReasoning);
 }
 
 /* Anthropic 原生协议：/v1/messages + x-api-key，SSE 事件格式也不一样 */
@@ -1462,6 +1592,7 @@ async function readStream(body, onDelta, onReasoning) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  const toolCalls = new Map();
 
   while (true) {
     const { value, done } = await reader.read();
@@ -1487,9 +1618,27 @@ async function readStream(body, onDelta, onReasoning) {
         const reasoning = delta?.reasoning_content;
         if (typeof reasoning === 'string' && reasoning && onReasoning) onReasoning();
         if (typeof delta?.content === 'string' && delta.content) onDelta(delta.content);
+
+        if (Array.isArray(delta?.tool_calls)) {
+          for (const call of delta.tool_calls) {
+            if (!call || typeof call !== 'object') continue;
+            const index = Number.isInteger(call.index) ? call.index : 0;
+            const entry = toolCalls.get(index) || { id: '', name: '', arguments: '' };
+            if (typeof call.id === 'string' && call.id) entry.id = call.id;
+            const fn = call.function;
+            if (typeof fn?.name === 'string' && fn.name) entry.name += fn.name;
+            if (typeof fn?.arguments === 'string' && fn.arguments) entry.arguments += fn.arguments;
+            toolCalls.set(index, entry);
+          }
+        }
       }
     }
   }
+
+  return [...toolCalls.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, entry]) => entry)
+    .filter((entry) => entry.name);
 }
 
 function stopStreaming() {
@@ -2282,10 +2431,23 @@ function closeSettings() {
   $('#settingsPage').hidden = true;
 }
 
+function refreshMemoryCount() {
+  const el = $('#setMemoryValue');
+  if (!el) return;
+  memoryList()
+    .then((rows) => {
+      el.textContent = rows.length ? `${rows.length} 条` : '空';
+    })
+    .catch(() => {
+      el.textContent = '—';
+    });
+}
+
 function refreshSettingsValues() {
   $('#setAccountValue').textContent = state.account ? accountName() : '未登录';
   $('#setModelValue').textContent = modelLabel(state.settings.model);
   $('#setVersionValue').textContent = `v${APP_VERSION}`;
+  refreshMemoryCount();
 }
 
 function openSub(name) {
@@ -2631,7 +2793,169 @@ function renderProviderForm(body, kind) {
   });
 }
 
+function memoryItemHtml(record) {
+  const stale = isStale(record);
+  const tags = record.tags.length
+    ? `<div class="mem-tags">${record.tags
+        .map((tag) => `<span class="mem-tag">${escapeHtml(tag)}</span>`)
+        .join('')}</div>`
+    : '';
+  return (
+    `<div class="mem-item" data-id="${record.id}" data-revision="${record.revision}">` +
+    `<div class="mem-head">` +
+    `<span class="mem-id">#${record.id}</span>` +
+    `<span class="mem-rev">rev ${record.revision}</span>` +
+    (record.pinned ? '<span class="mem-badge">置顶</span>' : '') +
+    (stale ? '<span class="mem-badge stale">待复核</span>' : '') +
+    `</div>` +
+    `<div class="mem-body">` +
+    `<p class="mem-text">${escapeHtml(record.text)}</p>` +
+    tags +
+    `</div>` +
+    `<div class="mem-actions">` +
+    `<button class="btn mem-btn" type="button" data-mem-act="pin">${record.pinned ? '取消置顶' : '置顶'}</button>` +
+    `<button class="btn mem-btn" type="button" data-mem-act="confirm">确认</button>` +
+    `<button class="btn mem-btn" type="button" data-mem-act="edit">编辑</button>` +
+    `<button class="btn mem-btn danger" type="button" data-mem-act="delete">删除</button>` +
+    `</div>` +
+    `</div>`
+  );
+}
+
+async function renderMemorySubPage(body) {
+  if (state.subPage !== 'memory') return;
+  let rows;
+  try {
+    rows = await memoryList();
+  } catch (err) {
+    body.innerHTML = `<div class="sub-block"><p class="sub-hint">读取记忆失败：${escapeHtml(err.message)}</p></div>`;
+    return;
+  }
+  if (state.subPage !== 'memory') return;
+
+  body.innerHTML =
+    `<div class="sub-block">` +
+    `<label class="sub-label">长期记忆</label>` +
+    `<p class="sub-hint">A.FVision 每轮会自动带上置顶和相关记忆，模型也可以调用记忆工具写入。全部保存在本机，不上传。</p>` +
+    `</div>` +
+    `<div class="sub-block mem-add">` +
+    `<label class="sub-label">新增记忆</label>` +
+    `<textarea class="plain-input mem-input" id="memText" rows="3" placeholder="例如：我习惯先看结论，再看理由。"></textarea>` +
+    `<input class="plain-input mem-tags-input" id="memTags" type="text" placeholder="标签（空格分隔，可选）" autocomplete="off" />` +
+    `<label class="mem-pin-label"><input type="checkbox" id="memPin" /> 置顶（每轮都带给模型）</label>` +
+    `<div class="mem-add-actions"><button class="btn primary" id="memAdd" type="button">保存记忆</button></div>` +
+    `</div>` +
+    `<div class="mem-list" id="memList">` +
+    (rows.length
+      ? rows.map(memoryItemHtml).join('')
+      : '<div class="mem-empty">还没有记忆。直接在上方写一条，或者让模型自己记。</div>') +
+    `</div>`;
+
+  const addBtn = body.querySelector('#memAdd');
+  const textEl = body.querySelector('#memText');
+  const tagsEl = body.querySelector('#memTags');
+  const pinEl = body.querySelector('#memPin');
+  addBtn?.addEventListener('click', async () => {
+    const text = textEl?.value.trim() || '';
+    if (!text) {
+      toast('写点要记住的内容');
+      textEl?.focus();
+      return;
+    }
+    try {
+      let result = await memoryWrite({
+        text,
+        tags: tagsEl?.value || '',
+        pinned: Boolean(pinEl?.checked),
+      });
+      if (!result.written && result.dedupeHits?.length) {
+        const hit = result.dedupeHits[0];
+        if (!window.confirm(`已有相近记忆 #${hit.id}：\n${hit.text}\n\n仍然写入吗？`)) return;
+        result = await memoryWrite({
+          text,
+          tags: tagsEl?.value || '',
+          pinned: Boolean(pinEl?.checked),
+          force: true,
+        });
+      }
+      if (result.written) {
+        toast(`已记住（#${result.record.id}）`);
+        refreshMemoryCount();
+        await renderMemorySubPage(body);
+      }
+    } catch (err) {
+      toast(`保存失败：${err.message}`);
+    }
+  });
+
+  const list = body.querySelector('#memList');
+  list?.addEventListener('click', async (event) => {
+    const button = event.target.closest('button[data-mem-act]');
+    if (!button) return;
+    const item = button.closest('.mem-item');
+    if (!item) return;
+    const id = Number(item.dataset.id);
+    const act = button.dataset.memAct;
+    try {
+      const current = (await memoryList()).find((row) => row.id === id);
+      if (!current) {
+        toast('这条记忆已经不在了');
+        await renderMemorySubPage(body);
+        return;
+      }
+      if (act === 'pin') {
+        await memoryUpdate(id, { pinned: !current.pinned }, current.revision);
+        toast(current.pinned ? '已取消置顶' : '已置顶');
+        refreshMemoryCount();
+        await renderMemorySubPage(body);
+      } else if (act === 'confirm') {
+        await memoryConfirm(id, current.revision);
+        toast('已确认');
+        refreshMemoryCount();
+        await renderMemorySubPage(body);
+      } else if (act === 'delete') {
+        if (!window.confirm(`删除记忆 #${id}？`)) return;
+        await memoryForget(id, current.revision);
+        toast('已删除');
+        refreshMemoryCount();
+        await renderMemorySubPage(body);
+      } else if (act === 'edit') {
+        const memBody = item.querySelector('.mem-body');
+        if (!memBody) return;
+        memBody.innerHTML =
+          `<textarea class="plain-input mem-edit-text" data-edit-text rows="3">${escapeHtml(current.text)}</textarea>` +
+          `<input class="plain-input mem-tags-input" data-edit-tags type="text" placeholder="标签（空格分隔）" value="${escapeHtml(current.tags.join(' '))}" autocomplete="off" />` +
+          `<div class="mem-actions mem-actions-edit">` +
+          `<button class="btn" type="button" data-mem-act="cancel">取消</button>` +
+          `<button class="btn primary" type="button" data-mem-act="save">保存</button>` +
+          `</div>`;
+        memBody.querySelector('[data-edit-text]')?.focus();
+      } else if (act === 'cancel') {
+        await renderMemorySubPage(body);
+      } else if (act === 'save') {
+        const text = item.querySelector('[data-edit-text]')?.value.trim() || '';
+        const tags = item.querySelector('[data-edit-tags]')?.value || '';
+        if (!text) {
+          toast('内容不能为空');
+          return;
+        }
+        await memoryUpdate(id, { text, tags }, current.revision);
+        toast('已保存');
+        refreshMemoryCount();
+        await renderMemorySubPage(body);
+      }
+    } catch (err) {
+      toast(`操作失败：${err.message}`);
+    }
+  });
+}
+
 const SUB_RENDERERS = {
+  memory(body) {
+    body.innerHTML = '<div class="sub-block"><p class="sub-hint">正在读取记忆…</p></div>';
+    renderMemorySubPage(body);
+  },
+
   account(body) {
     const phone = state.account?.phone || '';
     const email = state.account?.email || '';
@@ -3159,6 +3483,11 @@ function submitLogin() {
 async function exportAll() {
   try {
     const data = await state.store.exportAll();
+    try {
+      data.memories = await memoryExport();
+    } catch {
+      data.memories = [];
+    }
     const stamp = new Date().toISOString().slice(0, 10);
     downloadJSON(data, `forgevision-${stamp}.json`);
     toast('已导出');
@@ -3826,7 +4155,11 @@ function bindUI() {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const data = JSON.parse(decodeBytes(bytes));
         const result = await state.store.importAll(data);
+        if (Array.isArray(data.memories)) {
+          await memoryImport(data.memories).catch(() => {});
+        }
         await refreshList();
+        refreshMemoryCount();
         toast(`导入完成，共 ${result.saved ?? ''} 段`);
       } catch (err) {
         toast(`导入失败：${err.message}`);
